@@ -1,0 +1,16 @@
+node_modules/
+package-lock.json
+.next/
+dist/
+build/
+coverage/
+*.db
+*.sqlite
+.env
+.env.*
+.venv/
+__pycache__/
+.pytest_cache/
+next-env.d.ts
+
+*.tsbuildinfo
