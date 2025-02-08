@@ -109,3 +109,107 @@ export interface StepExecution {
   durationMs?: number;
 }
 
+export interface ApprovalRequest {
+  id: string;
+  runId: string;
+  stepId: string;
+  workflowId: string;
+  prompt: string;
+  approverRole: string;
+  status: ApprovalStatus;
+  payload?: Record<string, unknown>;
+  actor?: string;
+  comment?: string;
+  createdAt: string;
+  expiresAt: string;
+  decidedAt?: string;
+}
+
+export interface ReplayFixture {
+  id: string;
+  runId: string;
+  stepId: string;
+  kind: StepKind;
+  output: unknown;
+  capturedAt: string;
+}
+
+export interface ReplayDiffEntry {
+  stepId: string;
+  stepName: string;
+  statusChanged: boolean;
+  baselineStatus?: StepStatus;
+  replayStatus?: StepStatus;
+  diffKind: 'unchanged' | 'changed' | 'added' | 'removed';
+  baselineOutput?: unknown;
+  replayOutput?: unknown;
+  changedFields: string[];
+}
+
+export interface ReplayReport {
+  baselineRunId: string;
+  replayRunId: string;
+  workflowId: string;
+  matched: boolean;
+  entries: ReplayDiffEntry[];
+  createdAt: string;
+}
+
+export type SseEventType =
+  | 'run_started'
+  | 'step_started'
+  | 'step_succeeded'
+  | 'step_failed'
+  | 'step_skipped'
+  | 'approval_required'
+  | 'approval_resolved'
+  | 'run_completed'
+  | 'run_failed';
+
+export interface RunEventRecord {
+  id: number;
+  runId: string;
+  type: SseEventType;
+  stepId?: string;
+  timestamp: string;
+  payload: Record<string, unknown>;
+}
+
+export interface DagNodeLayout {
+  stepId: string;
+  name: string;
+  kind: StepKind;
+  rank: number;
+  row: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DagEdgeLayout {
+  id: string;
+  from: string;
+  to: string;
+  when?: string;
+  label?: string;
+  path: string;
+  labelX: number;
+  labelY: number;
+}
+
+export interface DagLayout {
+  width: number;
+  height: number;
+  nodes: DagNodeLayout[];
+  edges: DagEdgeLayout[];
+}
+
+export interface RunDetailResponse {
+  run: WorkflowRun;
+  workflow: WorkflowDef;
+  steps: StepExecution[];
+  approvals: ApprovalRequest[];
+  events: RunEventRecord[];
+  fixtures: ReplayFixture[];
+}
