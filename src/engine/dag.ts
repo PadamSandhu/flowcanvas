@@ -37,34 +37,123 @@ export interface CompiledDag {
   entrySteps: string[];
 }
 
+function findCycleNodesTarjan(
+  nodes: string[],
+  children: Map<string, EdgeDef[]>
+): string[] {
+  let index = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const cycleNodes: string[] = [];
+
+  function strongConnect(v: string): void {
+    indices.set(v, index);
+    lowlink.set(v, index);
+    index += 1;
+    stack.push(v);
+    onStack.add(v);
+
+    for (const edge of children.get(v) ?? []) {
+      const w = edge.to;
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
+      }
+    }
+
+    if (lowlink.get(v) === indices.get(v)) {
+      const scc: string[] = [];
+      while (stack.length > 0) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        scc.push(w);
+        if (w === v) break;
+      }
+      if (scc.length > 1) {
+        cycleNodes.push(...scc);
+      }
+    }
+  }
+
+  for (const node of nodes) {
+    if (!indices.has(node)) {
+      strongConnect(node);
+    }
+  }
+
+  return cycleNodes;
+}
+
 export function compileDag(
   steps: StepDef[],
-  edges: EdgeDef[]
+  edges: EdgeDef[],
+  entryStepId?: string
 ): CompiledDag {
   if (steps.length === 0) {
     throw new DagValidationError('EMPTY_GRAPH', 'Workflow must contain at least one step');
   }
+
   const stepMap = new Map<string, StepDef>();
   const parents = new Map<string, EdgeDef[]>();
   const children = new Map<string, EdgeDef[]>();
   const inDegree = new Map<string, number>();
+
   for (const step of steps) {
     if (stepMap.has(step.id)) {
-      throw new DagValidationError('DUPLICATE_STEP', `Duplicate step id "${step.id}"`, [step.id]);
+      throw new DagValidationError(
+        'DUPLICATE_STEP',
+        `Duplicate step id "${step.id}"`,
+        [step.id]
+      );
     }
     stepMap.set(step.id, step);
     parents.set(step.id, []);
     children.set(step.id, []);
     inDegree.set(step.id, 0);
   }
+
+  const seenEdgeIds = new Set<string>();
   for (const edge of edges) {
-    if (edge.from === edge.to) {
-      throw new DagValidationError('SELF_LOOP', `Self-loop on "${edge.from}"`, [edge.from]);
+    if (seenEdgeIds.has(edge.id)) {
+      throw new DagValidationError(
+        'DUPLICATE_EDGE',
+        `Duplicate edge id "${edge.id}"`,
+        [edge.id]
+      );
     }
+    seenEdgeIds.add(edge.id);
+
+    if (!stepMap.has(edge.from)) {
+      throw new DagValidationError(
+        'UNKNOWN_NODE',
+        `Edge "${edge.id}" references unknown source step "${edge.from}"`,
+        [edge.from]
+      );
+    }
+    if (!stepMap.has(edge.to)) {
+      throw new DagValidationError(
+        'UNKNOWN_NODE',
+        `Edge "${edge.id}" references unknown target step "${edge.to}"`,
+        [edge.to]
+      );
+    }
+    if (edge.from === edge.to) {
+      throw new DagValidationError(
+        'SELF_LOOP',
+        `Edge "${edge.id}" creates a self-loop on "${edge.from}"`,
+        [edge.from]
+      );
+    }
+
     children.get(edge.from)!.push(edge);
     parents.get(edge.to)!.push(edge);
     inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1);
   }
+
   const queue: string[] = [];
   const ranks = new Map<string, number>();
   for (const step of steps) {
@@ -73,24 +162,45 @@ export function compileDag(
       ranks.set(step.id, 0);
     }
   }
+
   const entrySteps = [...queue];
   const topoOrder: string[] = [];
+
   while (queue.length > 0) {
     const current = queue.shift()!;
     topoOrder.push(current);
-    const r = ranks.get(current) ?? 0;
+    const currentRank = ranks.get(current) ?? 0;
+
     for (const edge of children.get(current) ?? []) {
-      ranks.set(edge.to, Math.max(ranks.get(edge.to) ?? 0, r + 1));
-      const deg = (inDegree.get(edge.to) ?? 0) - 1;
-      inDegree.set(edge.to, deg);
-      if (deg === 0) queue.push(edge.to);
+      const next = edge.to;
+      const candidateRank = currentRank + 1;
+      if ((ranks.get(next) ?? 0) < candidateRank) {
+        ranks.set(next, candidateRank);
+      }
+      const nextDegree = (inDegree.get(next) ?? 0) - 1;
+      inDegree.set(next, nextDegree);
+      if (nextDegree === 0) {
+        queue.push(next);
+      }
     }
   }
+
   if (topoOrder.length < steps.length) {
-    throw new DagValidationError('CYCLE_DETECTED', 'Workflow graph contains a cycle');
+    const remaining = steps.map((s) => s.id).filter((id) => !topoOrder.includes(id));
+    const cycleNodes = findCycleNodesTarjan(remaining, children);
+    const details = cycleNodes.length > 0 ? cycleNodes : remaining;
+    throw new DagValidationError(
+      'CYCLE_DETECTED',
+      `Workflow graph contains a cycle involving: ${details.join(', ')}`,
+      details
+    );
   }
+
   const maxRank = Math.max(...Array.from(ranks.values()));
   const layers: string[][] = Array.from({ length: maxRank + 1 }, () => []);
-  for (const id of topoOrder) layers[ranks.get(id) ?? 0].push(id);
+  for (const stepId of topoOrder) {
+    const r = ranks.get(stepId) ?? 0;
+    layers[r].push(stepId);
+  }
   return { stepMap, parents, children, topoOrder, ranks, layers, entrySteps };
 }
