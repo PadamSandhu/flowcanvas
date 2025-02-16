@@ -88,6 +88,40 @@ function findCycleNodesTarjan(
   return cycleNodes;
 }
 
+function findWeaklyConnectedComponents(
+  stepIds: string[],
+  parents: Map<string, EdgeDef[]>,
+  children: Map<string, EdgeDef[]>
+): string[][] {
+  const visited = new Set<string>();
+  const components: string[][] = [];
+
+  for (const id of stepIds) {
+    if (visited.has(id)) continue;
+    const comp: string[] = [];
+    const queue = [id];
+    visited.add(id);
+
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      comp.push(curr);
+      const neighbors = [
+        ...(children.get(curr) ?? []).map((e) => e.to),
+        ...(parents.get(curr) ?? []).map((e) => e.from)
+      ];
+      for (const next of neighbors) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    components.push(comp);
+  }
+
+  return components;
+}
+
 export function compileDag(
   steps: StepDef[],
   edges: EdgeDef[],
@@ -196,11 +230,65 @@ export function compileDag(
     );
   }
 
+  if (entryStepId) {
+    if (!stepMap.has(entryStepId)) {
+      throw new DagValidationError(
+        'UNKNOWN_NODE',
+        `Entry step "${entryStepId}" does not exist`,
+        [entryStepId]
+      );
+    }
+    const reachable = new Set<string>([entryStepId]);
+    const bfs = [entryStepId];
+    while (bfs.length > 0) {
+      const curr = bfs.shift()!;
+      for (const edge of children.get(curr) ?? []) {
+        if (!reachable.has(edge.to)) {
+          reachable.add(edge.to);
+          bfs.push(edge.to);
+        }
+      }
+    }
+    const unreachable = steps.map((s) => s.id).filter((id) => !reachable.has(id));
+    if (unreachable.length > 0) {
+      throw new DagValidationError(
+        'UNREACHABLE_NODES',
+        `Steps unreachable from entry "${entryStepId}": ${unreachable.join(', ')}`,
+        unreachable
+      );
+    }
+  } else {
+    const components = findWeaklyConnectedComponents(
+      steps.map((s) => s.id),
+      parents,
+      children
+    );
+    if (components.length > 1) {
+      components.sort((a, b) => b.length - a.length);
+      const unreachable = components.slice(1).flat();
+      throw new DagValidationError(
+        'UNREACHABLE_NODES',
+        `Workflow contains disconnected unreachable steps: ${unreachable.join(', ')}`,
+        unreachable
+      );
+    }
+  }
+
   const maxRank = Math.max(...Array.from(ranks.values()));
   const layers: string[][] = Array.from({ length: maxRank + 1 }, () => []);
   for (const stepId of topoOrder) {
     const r = ranks.get(stepId) ?? 0;
     layers[r].push(stepId);
   }
-  return { stepMap, parents, children, topoOrder, ranks, layers, entrySteps };
+
+  return {
+    stepMap,
+    parents,
+    children,
+    topoOrder,
+    ranks,
+    layers,
+    entrySteps
+  };
 }
+
