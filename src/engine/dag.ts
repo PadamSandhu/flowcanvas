@@ -150,16 +150,7 @@ export function compileDag(
     inDegree.set(step.id, 0);
   }
 
-  const seenEdgeIds = new Set<string>();
   for (const edge of edges) {
-    if (seenEdgeIds.has(edge.id)) {
-      throw new DagValidationError(
-        'DUPLICATE_EDGE',
-        `Duplicate edge id "${edge.id}"`,
-        [edge.id]
-      );
-    }
-    seenEdgeIds.add(edge.id);
 
     if (!stepMap.has(edge.from)) {
       throw new DagValidationError(
@@ -292,3 +283,104 @@ export function compileDag(
   };
 }
 
+const NODE_WIDTH = 224;
+const NODE_HEIGHT = 84;
+const COL_GAP = 88;
+const ROW_GAP = 36;
+const PAD_X = 36;
+const PAD_Y = 36;
+
+export function computeDagLayout(
+  steps: StepDef[],
+  edges: EdgeDef[],
+  entryStepId?: string
+): DagLayout {
+  const compiled = compileDag(steps, edges, entryStepId);
+  const rowIndex = new Map<string, number>();
+
+  for (let r = 0; r < compiled.layers.length; r += 1) {
+    const layer = [...compiled.layers[r]];
+    if (r > 0) {
+      layer.sort((a, b) => {
+        const parentsA = compiled.parents.get(a) ?? [];
+        const parentsB = compiled.parents.get(b) ?? [];
+        const avgA =
+          parentsA.length > 0
+            ? parentsA.reduce((acc, e) => acc + (rowIndex.get(e.from) ?? 0), 0) / parentsA.length
+            : 0;
+        const avgB =
+          parentsB.length > 0
+            ? parentsB.reduce((acc, e) => acc + (rowIndex.get(e.from) ?? 0), 0) / parentsB.length
+            : 0;
+        if (avgA !== avgB) return avgA - avgB;
+        return a.localeCompare(b);
+      });
+    }
+    compiled.layers[r] = layer;
+    layer.forEach((stepId, idx) => rowIndex.set(stepId, idx));
+  }
+
+  const maxRows = Math.max(...compiled.layers.map((l) => l.length), 1);
+  const totalHeight = PAD_Y * 2 + maxRows * NODE_HEIGHT + Math.max(0, maxRows - 1) * ROW_GAP;
+  const totalWidth =
+    PAD_X * 2 +
+    compiled.layers.length * NODE_WIDTH +
+    Math.max(0, compiled.layers.length - 1) * COL_GAP;
+
+  const nodeLayouts = new Map<string, DagNodeLayout>();
+  const nodes: DagNodeLayout[] = [];
+
+  for (let r = 0; r < compiled.layers.length; r += 1) {
+    const layer = compiled.layers[r];
+    const layerHeight = layer.length * NODE_HEIGHT + Math.max(0, layer.length - 1) * ROW_GAP;
+    const offsetY = (totalHeight - layerHeight) / 2;
+    const x = PAD_X + r * (NODE_WIDTH + COL_GAP);
+
+    for (let row = 0; row < layer.length; row += 1) {
+      const stepId = layer[row];
+      const step = compiled.stepMap.get(stepId)!;
+      const y = offsetY + row * (NODE_HEIGHT + ROW_GAP);
+      const layout: DagNodeLayout = {
+        stepId,
+        name: step.name,
+        kind: step.kind,
+        rank: r,
+        row,
+        x,
+        y,
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT
+      };
+      nodeLayouts.set(stepId, layout);
+      nodes.push(layout);
+    }
+  }
+
+  const edgeLayouts: DagEdgeLayout[] = edges.map((edge) => {
+    const fromNode = nodeLayouts.get(edge.from)!;
+    const toNode = nodeLayouts.get(edge.to)!;
+    const x1 = fromNode.x + fromNode.width;
+    const y1 = fromNode.y + fromNode.height / 2;
+    const x2 = toNode.x;
+    const y2 = toNode.y + toNode.height / 2;
+    const dx = Math.max(40, (x2 - x1) * 0.5);
+    const path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    return {
+      id: edge.id,
+      from: edge.from,
+      to: edge.to,
+      when: edge.when,
+      label: edge.label,
+      path,
+      labelX: (x1 + x2) / 2,
+      labelY: (y1 + y2) / 2 - 8
+    };
+  });
+
+  return {
+    width: totalWidth,
+    height: totalHeight,
+    nodes,
+    edges: edgeLayouts
+  };
+}
