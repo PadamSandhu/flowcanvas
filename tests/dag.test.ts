@@ -128,4 +128,27 @@ describe('DAG compiler and layout', () => {
     expect(nodeA.y).not.toBe(nodeB.y);
   });
 
+  it('rejects duplicate step ids and unknown edge references', () => {
+    expect(() =>
+      compileDag([makeStep('dup'), makeStep('dup')], [])
+    ).toThrowError(DagValidationError);
+
+    expect(() =>
+      compileDag(
+        [makeStep('start')],
+        [{ id: 'e1', from: 'start', to: 'missing_node' }]
+      )
+    ).toThrowError(DagValidationError);
+  });
+
+  it('allows multi-root parallel fan-in graphs when connected', () => {
+    const steps = [makeStep('root_a'), makeStep('root_b'), makeStep('join')];
+    const edges: EdgeDef[] = [
+      { id: 'e1', from: 'root_a', to: 'join' },
+      { id: 'e2', from: 'root_b', to: 'join' }
+    ];
+    const compiled = compileDag(steps, edges);
+    expect(compiled.entrySteps).toEqual(['root_a', 'root_b']);
+    expect(compiled.ranks.get('join')).toBe(1);
+  });
 });
