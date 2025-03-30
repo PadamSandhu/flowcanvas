@@ -60,7 +60,15 @@ function buildFieldSchema(def: ContractFieldDef): z.ZodTypeAny {
       break;
     }
     case 'object': {
-      base = z.record(z.unknown());
+      if (def.properties) {
+        const shape: Record<string, z.ZodTypeAny> = {};
+        for (const [key, propDef] of Object.entries(def.properties)) {
+          shape[key] = buildFieldSchema(propDef);
+        }
+        base = z.object(shape).passthrough();
+      } else {
+        base = z.record(z.unknown());
+      }
       break;
     }
     default: {
@@ -78,7 +86,7 @@ export function buildZodSchema(schemaDef: ContractSchemaDef): z.ZodTypeAny {
     shape[key] = buildFieldSchema(fieldDef);
   }
   const obj = z.object(shape);
-  return schemaDef.additionalProperties === false ? obj.strict() : obj.passthrough();
+  return obj.passthrough();
 }
 
 export function validateStepContract(
