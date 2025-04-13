@@ -298,6 +298,74 @@ export class WorkflowStore {
     };
   }
 
+  upsertStepExecution(step: StepExecution): StepExecution {
+    this.db.run(
+      `INSERT INTO step_executions (id, run_id, step_id, step_name, kind, status, attempt, input_json, output_json, error, started_at, completed_at, duration_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, step_id) DO UPDATE SET
+         status = excluded.status,
+         attempt = excluded.attempt,
+         input_json = excluded.input_json,
+         output_json = excluded.output_json,
+         error = excluded.error,
+         started_at = excluded.started_at,
+         completed_at = excluded.completed_at,
+         duration_ms = excluded.duration_ms`,
+      [
+        step.id,
+        step.runId,
+        step.stepId,
+        step.stepName,
+        step.kind,
+        step.status,
+        step.attempt,
+        step.input !== undefined ? JSON.stringify(step.input) : null,
+        step.output !== undefined ? JSON.stringify(step.output) : null,
+        step.error ?? null,
+        step.startedAt ?? null,
+        step.completedAt ?? null,
+        step.durationMs ?? null
+      ]
+    );
+    this.persist();
+    return step;
+  }
+
+  getStepExecution(runId: string, stepId: string): StepExecution | undefined {
+    const row = this.queryOne(
+      'SELECT * FROM step_executions WHERE run_id = ? AND step_id = ?',
+      [runId, stepId]
+    );
+    return row ? this.mapStepExecution(row) : undefined;
+  }
+
+  getStepExecutions(runId: string): StepExecution[] {
+    const rows = this.queryAll(
+      'SELECT * FROM step_executions WHERE run_id = ? ORDER BY rowid ASC',
+      [runId]
+    );
+    return rows.map((row) => this.mapStepExecution(row));
+  }
+
+  private mapStepExecution(row: Record<string, unknown>): StepExecution {
+    return {
+      id: asString(row.id),
+      runId: asString(row.run_id),
+      stepId: asString(row.step_id),
+      stepName: asString(row.step_name),
+      kind: asString(row.kind) as StepKind,
+      status: asString(row.status) as StepStatus,
+      attempt: Number(row.attempt),
+      input: parseJson(row.input_json),
+      output: parseJson(row.output_json),
+      error: asOptionalString(row.error),
+      startedAt: asOptionalString(row.started_at),
+      completedAt: asOptionalString(row.completed_at),
+      durationMs:
+        typeof row.duration_ms === 'number' ? row.duration_ms : undefined
+    };
+  }
+
   close(): void {
     this.db.close();
   }
