@@ -366,6 +366,115 @@ export class WorkflowStore {
     };
   }
 
+  upsertApprovalRequest(approval: ApprovalRequest): ApprovalRequest {
+    this.db.run(
+      `INSERT INTO approval_requests (id, run_id, step_id, workflow_id, prompt, approver_role, status, payload_json, actor, comment, created_at, expires_at, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, step_id) DO UPDATE SET
+         status = excluded.status,
+         payload_json = excluded.payload_json,
+         actor = excluded.actor,
+         comment = excluded.comment,
+         decided_at = excluded.decided_at`,
+      [
+        approval.id,
+        approval.runId,
+        approval.stepId,
+        approval.workflowId,
+        approval.prompt,
+        approval.approverRole,
+        approval.status,
+        approval.payload !== undefined ? JSON.stringify(approval.payload) : null,
+        approval.actor ?? null,
+        approval.comment ?? null,
+        approval.createdAt,
+        approval.expiresAt,
+        approval.decidedAt ?? null
+      ]
+    );
+    this.persist();
+    return approval;
+  }
+
+  getApprovalRequest(runId: string, stepId: string): ApprovalRequest | undefined {
+    const row = this.queryOne(
+      'SELECT * FROM approval_requests WHERE run_id = ? AND step_id = ?',
+      [runId, stepId]
+    );
+    return row ? this.mapApproval(row) : undefined;
+  }
+
+  listApprovals(status?: ApprovalStatus): ApprovalRequest[] {
+    const rows = status
+      ? this.queryAll(
+          'SELECT * FROM approval_requests WHERE status = ? ORDER BY created_at DESC',
+          [status]
+        )
+      : this.queryAll('SELECT * FROM approval_requests ORDER BY created_at DESC');
+    return rows.map((row) => this.mapApproval(row));
+  }
+
+  listRunApprovals(runId: string): ApprovalRequest[] {
+    const rows = this.queryAll(
+      'SELECT * FROM approval_requests WHERE run_id = ? ORDER BY created_at ASC',
+      [runId]
+    );
+    return rows.map((row) => this.mapApproval(row));
+  }
+
+  private mapApproval(row: Record<string, unknown>): ApprovalRequest {
+    return {
+      id: asString(row.id),
+      runId: asString(row.run_id),
+      stepId: asString(row.step_id),
+      workflowId: asString(row.workflow_id),
+      prompt: asString(row.prompt),
+      approverRole: asString(row.approver_role),
+      status: asString(row.status) as ApprovalStatus,
+      payload: parseJson<Record<string, unknown>>(row.payload_json),
+      actor: asOptionalString(row.actor),
+      comment: asOptionalString(row.comment),
+      createdAt: asString(row.created_at),
+      expiresAt: asString(row.expires_at),
+      decidedAt: asOptionalString(row.decided_at)
+    };
+  }
+
+  saveReplayFixture(fixture: ReplayFixture): ReplayFixture {
+    this.db.run(
+      `INSERT INTO replay_fixtures (id, run_id, step_id, kind, output_json, captured_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, step_id) DO UPDATE SET
+         output_json = excluded.output_json,
+         captured_at = excluded.captured_at`,
+      [
+        fixture.id,
+        fixture.runId,
+        fixture.stepId,
+        fixture.kind,
+        JSON.stringify(fixture.output),
+        fixture.capturedAt
+      ]
+    );
+    this.persist();
+    return fixture;
+  }
+
+  listReplayFixtures(runId: string): ReplayFixture[] {
+    const rows = this.queryAll(
+      'SELECT * FROM replay_fixtures WHERE run_id = ? ORDER BY captured_at ASC',
+      [runId]
+    );
+    return rows.map((row) => ({
+      id: asString(row.id),
+      runId: asString(row.run_id),
+      stepId: asString(row.step_id),
+      kind: asString(row.kind) as StepKind,
+      output: parseJson(row.output_json),
+      capturedAt: asString(row.captured_at)
+    }));
+  }
+
   close(): void {
     this.db.close();
   }
