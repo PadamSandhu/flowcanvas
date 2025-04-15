@@ -208,7 +208,7 @@ export class WorkflowStore {
 
   listWorkflows(): WorkflowDef[] {
     const rows = this.queryAll(
-      'SELECT * FROM workflows ORDER BY updated_at DESC, name ASC'
+      'SELECT * FROM workflows ORDER BY name ASC'
     );
     return rows.map((row) => this.mapWorkflow(row));
   }
@@ -472,6 +472,46 @@ export class WorkflowStore {
       kind: asString(row.kind) as StepKind,
       output: parseJson(row.output_json),
       capturedAt: asString(row.captured_at)
+    }));
+  }
+
+  appendRunEvent(
+    runId: string,
+    type: SseEventType,
+    payload: Record<string, unknown>,
+    stepId?: string,
+    timestamp = new Date().toISOString()
+  ): RunEventRecord {
+    this.db.run(
+      `INSERT INTO run_events (run_id, type, step_id, timestamp, payload_json)
+       VALUES (?, ?, ?, ?, ?)`,
+      [runId, type, stepId ?? null, timestamp, JSON.stringify(payload)]
+    );
+    const idRow = this.queryOne('SELECT last_insert_rowid() AS id');
+    const id = Number(idRow?.id ?? 0);
+    this.persist();
+    return {
+      id,
+      runId,
+      type,
+      stepId,
+      timestamp,
+      payload
+    };
+  }
+
+  listRunEvents(runId: string): RunEventRecord[] {
+    const rows = this.queryAll(
+      'SELECT * FROM run_events WHERE run_id = ? ORDER BY id ASC',
+      [runId]
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      runId: asString(row.run_id),
+      type: asString(row.type) as SseEventType,
+      stepId: asOptionalString(row.step_id),
+      timestamp: asString(row.timestamp),
+      payload: parseJson<Record<string, unknown>>(row.payload_json) ?? {}
     }));
   }
 
