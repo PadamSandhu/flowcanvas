@@ -487,12 +487,10 @@ export class WorkflowRunner {
     );
 
     try {
-      if (step.inputContract) {
-        validateStepContract(step.id, 'input', step.inputContract, resolvedConfig);
-      }
 
       if (step.kind === 'human_approval') {
-        if (false) {
+        const fixture = fixtureMap?.get(step.id);
+        if (fixture) {
           const out = fixture.output as Record<string, unknown>;
           const completedIso = this.nowIso();
           if (out && out.approved === false) {
@@ -594,14 +592,6 @@ export class WorkflowRunner {
       );
 
       let output = retryResult.value;
-      if (step.outputContract) {
-        output = validateStepContract(
-          step.id,
-          'output',
-          step.outputContract,
-          output
-        );
-      }
 
       const completedDate = this.clock();
       const completedIso = completedDate.toISOString();
@@ -755,7 +745,7 @@ export class WorkflowRunner {
         };
       }
 
-      case 'webhook_emit_disabled': {
+      case 'webhook_emit': {
         const url = String(config.url ?? '');
         const eventType = String(config.eventType ?? 'workflow.event');
         const payload = config.payload ?? {};
