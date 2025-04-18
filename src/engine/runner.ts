@@ -278,6 +278,21 @@ export class WorkflowRunner {
     return this.advanceRun(runId, workflow, compiled, opts?.fixtures);
   }
 
+  getRunDetail(runId: string): RunDetailResponse {
+    const run = this.store.getRun(runId);
+    if (!run) throw new RunNotFoundError(runId);
+    const workflow = this.store.getWorkflow(run.workflowId);
+    if (!workflow) throw new WorkflowNotFoundError(run.workflowId);
+    return {
+      run,
+      workflow,
+      steps: this.store.getStepExecutions(runId),
+      approvals: this.store.listRunApprovals(runId),
+      events: this.store.listRunEvents(runId),
+      fixtures: this.store.listReplayFixtures(runId)
+    };
+  }
+
   private async advanceRun(
     runId: string,
     workflow: WorkflowDef,
@@ -476,13 +491,125 @@ export class WorkflowRunner {
         validateStepContract(step.id, 'input', step.inputContract, resolvedConfig);
       }
 
+      if (step.kind === 'human_approval') {
+        if (false) {
+          const out = fixture.output as Record<string, unknown>;
+          const completedIso = this.nowIso();
+          if (out && out.approved === false) {
+            this.store.upsertStepExecution({
+              ...exec,
+              status: 'failed',
+              attempt: 1,
+              input: resolvedConfig,
+              output: out,
+              error: `Replayed rejection by ${String(out.actor ?? 'reviewer')}`,
+              startedAt: startedIso,
+              completedAt: completedIso,
+              durationMs: 0
+            });
+            this.emit(run.id, 'step_failed', { stepName: step.name, replayed: true }, step.id);
+            return;
+          }
+          if (step.outputContract) {
+            validateStepContract(step.id, 'output', step.outputContract, out);
+          }
+          this.store.upsertStepExecution({
+            ...exec,
+            status: 'succeeded',
+            attempt: 1,
+            input: resolvedConfig,
+            output: out,
+            startedAt: startedIso,
+            completedAt: completedIso,
+            durationMs: 0
+          });
+          this.emit(
+            run.id,
+            'step_succeeded',
+            { stepName: step.name, output: out, replayed: true },
+            step.id
+          );
+          return;
+        }
+
+        const timeoutSeconds = Number(resolvedConfig.timeoutSeconds ?? 3600);
+        const expiresAt = new Date(
+          startedDate.getTime() + timeoutSeconds * 1000
+        ).toISOString();
+        const prompt = String(resolvedConfig.prompt ?? `Approve step ${step.name}`);
+        const approverRole = String(resolvedConfig.approverRole ?? 'operations');
+        const payload =
+          resolvedConfig.metadata && typeof resolvedConfig.metadata === 'object'
+            ? (resolvedConfig.metadata as Record<string, unknown>)
+            : resolvedConfig;
+
+        const approval: ApprovalRequest = {
+          id: `apr_${crypto.randomBytes(6).toString('hex')}`,
+          runId: run.id,
+          stepId: step.id,
+          workflowId: workflow.id,
+          prompt,
+          approverRole,
+          status: 'pending',
+          payload,
+          createdAt: startedIso,
+          expiresAt
+        };
+        this.store.upsertApprovalRequest(approval);
+        this.store.upsertStepExecution({
+          ...exec,
+          status: 'waiting_approval',
+          attempt: 1,
+          input: resolvedConfig,
+          startedAt: startedIso
+        });
+        this.emit(
+          run.id,
+          'approval_required',
+          {
+            approvalId: approval.id,
+            stepName: step.name,
+            prompt,
+            approverRole,
+            expiresAt
+          },
+          step.id
+        );
+        return;
+      }
+
       const retryResult = await executeWithRetry(
         step.retry,
-        async () => this.invokeStepKind(step, resolvedConfig, context, fixtureMap),
+        async (attempt) => {
+          this.store.upsertStepExecution({
+            ...exec,
+            status: 'running',
+            attempt,
+            input: resolvedConfig,
+            startedAt: startedIso
+          });
+          return this.invokeStepKind(step, resolvedConfig, context, fixtureMap);
+        },
         this.sleep
       );
-      const output = retryResult.value;
-      const completedIso = this.nowIso();
+
+      let output = retryResult.value;
+      if (step.outputContract) {
+        output = validateStepContract(
+          step.id,
+          'output',
+          step.outputContract,
+          output
+        );
+      }
+
+      const completedDate = this.clock();
+      const completedIso = completedDate.toISOString();
+      const durationMs = Math.max(
+        0,
+        completedDate.getTime() - startedDate.getTime()
+      );
+
       this.store.upsertStepExecution({
         ...exec,
         status: 'succeeded',
@@ -491,21 +618,54 @@ export class WorkflowRunner {
         output,
         startedAt: startedIso,
         completedAt: completedIso,
-        durationMs: 0
+        durationMs
       });
-      this.emit(run.id, 'step_succeeded', { stepName: step.name, output }, step.id);
+
+      if (
+        (step.kind === 'http_request' || step.kind === 'webhook_emit') &&
+        !fixtureMap
+      ) {
+        this.store.saveReplayFixture({
+          id: `fix_${crypto.randomBytes(6).toString('hex')}`,
+          runId: run.id,
+          stepId: step.id,
+          kind: step.kind,
+          output,
+          capturedAt: completedIso
+        });
+      }
+
+      this.emit(
+        run.id,
+        'step_succeeded',
+        { stepName: step.name, attempt: retryResult.attempts, output },
+        step.id
+      );
     } catch (err) {
+      const completedDate = this.clock();
+      const completedIso = completedDate.toISOString();
       const errorMessage = err instanceof Error ? err.message : String(err);
+      const attempts =
+        typeof (err as { attempts?: unknown })?.attempts === 'number'
+          ? (err as { attempts: number }).attempts
+          : 1;
+
       this.store.upsertStepExecution({
         ...exec,
         status: 'failed',
-        attempt: 1,
+        attempt: attempts,
         input: resolvedConfig,
         error: errorMessage,
         startedAt: startedIso,
-        completedAt: this.nowIso(),
-        durationMs: 0
+        completedAt: completedIso,
+        durationMs: Math.max(0, completedDate.getTime() - startedDate.getTime())
       });
+      this.emit(
+        run.id,
+        'step_failed',
+        { stepName: step.name, attempt: attempts, error: errorMessage },
+        step.id
+      );
     }
   }
 
@@ -513,18 +673,128 @@ export class WorkflowRunner {
     step: StepDef,
     config: Record<string, unknown>,
     context: ExpressionContext,
-    _fixtureMap?: Map<string, ReplayFixture>
+    fixtureMap?: Map<string, ReplayFixture>
   ): Promise<unknown> {
-    if (step.kind === 'transform') return config.mapping ?? config;
-    if (step.kind === 'http_request') {
-      const res = await this.httpTransport({
-        url: String(config.url ?? ''),
-        method: String(config.method ?? 'POST'),
-        headers: {},
-        body: config.body
-      });
-      return res.body;
+    if (
+      fixtureMap &&
+      (step.kind === 'http_request' || step.kind === 'webhook_emit')
+    ) {
+      const fixture = fixtureMap.get(step.id);
+      if (fixture) {
+        return fixture.output;
+      }
     }
-    return config;
+
+    switch (step.kind) {
+      case 'http_request': {
+        const url = String(config.url ?? '');
+        const method = String(config.method ?? 'POST').toUpperCase();
+        const headers =
+          config.headers && typeof config.headers === 'object'
+            ? (config.headers as Record<string, string>)
+            : {};
+        const timeoutMs =
+          typeof config.timeoutMs === 'number' ? config.timeoutMs : undefined;
+        const res = await this.httpTransport({
+          url,
+          method,
+          headers,
+          body: config.body,
+          timeoutMs
+        });
+        if (res.status >= 400) {
+          throw new RetryableStepError(
+            `HTTP ${res.status} from ${url}`,
+            {
+              statusCode: res.status,
+              nonRetryable: res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429
+            }
+          );
+        }
+        if (res.body && typeof res.body === 'object' && !Array.isArray(res.body)) {
+          return res.body;
+        }
+        return { status: res.status, data: res.body };
+      }
+
+      case 'transform': {
+        if (config.mapping && typeof config.mapping === 'object') {
+          return config.mapping;
+        }
+        if (Array.isArray(config.merge)) {
+          const merged: Record<string, unknown> = {};
+          for (const part of config.merge) {
+            if (part && typeof part === 'object' && !Array.isArray(part)) {
+              Object.assign(merged, part);
+            }
+          }
+          return merged;
+        }
+        if (Array.isArray(config.pick)) {
+          const picked: Record<string, unknown> = {};
+          for (const key of config.pick) {
+            const k = String(key);
+            if (k in context.input) {
+              picked[k] = context.input[k];
+            }
+          }
+          return picked;
+        }
+        return config;
+      }
+
+      case 'condition': {
+        const expr = String(config.expression ?? 'false');
+        const passed = evaluateCondition(expr, context);
+        return {
+          passed,
+          branch: passed
+            ? String(config.trueBranch ?? 'true')
+            : String(config.falseBranch ?? 'false'),
+          expression: expr
+        };
+      }
+
+      case 'webhook_emit_disabled': {
+        const url = String(config.url ?? '');
+        const eventType = String(config.eventType ?? 'workflow.event');
+        const payload = config.payload ?? {};
+        const body = {
+          eventType,
+          runId: context.run?.id,
+          workflowId: context.run?.workflowId,
+          payload
+        };
+        const secret = typeof config.secret === 'string' ? config.secret : undefined;
+        const headers: Record<string, string> = {};
+        if (secret) {
+          const sig = crypto
+            .createHmac('sha256', secret)
+            .update(JSON.stringify(body))
+            .digest('hex');
+          headers['x-flowcanvas-signature'] = `sha256=${sig}`;
+        }
+        const res = await this.httpTransport({
+          url,
+          method: 'POST',
+          headers,
+          body
+        });
+        if (res.status >= 400) {
+          throw new RetryableStepError(`Webhook delivery failed with HTTP ${res.status}`, {
+            statusCode: res.status
+          });
+        }
+        return {
+          delivered: true,
+          status: res.status,
+          eventType,
+          signatureIncluded: Boolean(secret)
+        };
+      }
+
+      default:
+        throw new Error(`Unsupported step kind "${step.kind}"`);
+    }
   }
 }
