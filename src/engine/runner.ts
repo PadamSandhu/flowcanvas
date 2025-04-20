@@ -550,7 +550,7 @@ export class WorkflowRunner {
           stepId: step.id,
           workflowId: workflow.id,
           prompt,
-          approverRole,
+          approverRole: approverRole,
           status: 'pending',
           payload,
           createdAt: startedIso,
