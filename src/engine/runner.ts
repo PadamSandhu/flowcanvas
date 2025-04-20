@@ -487,6 +487,9 @@ export class WorkflowRunner {
     );
 
     try {
+      if (step.inputContract) {
+        validateStepContract(step.id, 'input', step.inputContract, resolvedConfig);
+      }
 
       if (step.kind === 'human_approval') {
         const fixture = fixtureMap?.get(step.id);
@@ -592,6 +595,14 @@ export class WorkflowRunner {
       );
 
       let output = retryResult.value;
+      if (step.outputContract) {
+        output = validateStepContract(
+          step.id,
+          'output',
+          step.outputContract,
+          output
+        );
+      }
 
       const completedDate = this.clock();
       const completedIso = completedDate.toISOString();
