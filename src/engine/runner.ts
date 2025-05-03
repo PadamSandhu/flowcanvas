@@ -278,6 +278,156 @@ export class WorkflowRunner {
     return this.advanceRun(runId, workflow, compiled, opts?.fixtures);
   }
 
+  async resumeApproval(
+    runId: string,
+    stepId: string,
+    decisionInput: ApprovalDecisionInput
+  ): Promise<WorkflowRun> {
+    const run = this.store.getRun(runId);
+    if (!run) throw new RunNotFoundError(runId);
+
+    const workflow = this.store.getWorkflow(run.workflowId);
+    if (!workflow) throw new WorkflowNotFoundError(run.workflowId);
+
+    const approval = this.store.getApprovalRequest(runId, stepId);
+    if (!approval) throw new ApprovalNotFoundError(runId, stepId);
+
+    if (approval.status !== 'pending') {
+      throw new ApprovalAlreadyDecidedError(approval.status);
+    }
+
+    const nowDate = this.clock();
+    const nowIso = nowDate.toISOString();
+    const stepExec = this.store.getStepExecution(runId, stepId);
+    if (!stepExec) throw new ApprovalNotFoundError(runId, stepId);
+
+    const compiled = compileDag(workflow.steps, workflow.edges, workflow.entryStepId);
+
+    if (nowDate.getTime() > new Date(approval.expiresAt).getTime()) {
+      const expired: ApprovalRequest = {
+        ...approval,
+        status: 'expired',
+        actor: decisionInput.actor,
+        comment: decisionInput.comment,
+        decidedAt: nowIso
+      };
+      this.store.upsertApprovalRequest(expired);
+      this.store.upsertStepExecution({
+        ...stepExec,
+        status: 'failed',
+        error: `Approval expired at ${approval.expiresAt}`,
+        completedAt: nowIso,
+        durationMs: 0
+      });
+      this.emit(
+        runId,
+        'step_failed',
+        { stepName: stepExec.stepName, reason: 'approval_expired' },
+        stepId
+      );
+      await this.advanceRun(runId, workflow, compiled);
+      throw new ApprovalExpiredError(approval.expiresAt);
+    }
+
+    if (decisionInput.decision === 'reject') {
+      const rejected: ApprovalRequest = {
+        ...approval,
+        status: 'rejected',
+        actor: decisionInput.actor,
+        comment: decisionInput.comment,
+        decidedAt: nowIso
+      };
+      this.store.upsertApprovalRequest(rejected);
+      const output = {
+        approved: false,
+        actor: decisionInput.actor,
+        comment: decisionInput.comment ?? '',
+        decidedAt: nowIso
+      };
+      this.store.upsertStepExecution({
+        ...stepExec,
+        status: 'failed',
+        output,
+        error: `Rejected by ${decisionInput.actor}${decisionInput.comment ? `: ${decisionInput.comment}` : ''}`,
+        completedAt: nowIso,
+        durationMs: stepExec.startedAt
+          ? Math.max(0, nowDate.getTime() - new Date(stepExec.startedAt).getTime())
+          : 0
+      });
+      this.emit(
+        runId,
+        'approval_resolved',
+        {
+          decision: 'reject',
+          actor: decisionInput.actor,
+          comment: decisionInput.comment ?? ''
+        },
+        stepId
+      );
+      this.emit(
+        runId,
+        'step_failed',
+        { stepName: stepExec.stepName, actor: decisionInput.actor },
+        stepId
+      );
+      return this.advanceRun(runId, workflow, compiled);
+    }
+
+    const approved: ApprovalRequest = {
+      ...approval,
+      status: 'approved',
+      actor: decisionInput.actor,
+      comment: decisionInput.comment,
+      decidedAt: nowIso
+    };
+    this.store.upsertApprovalRequest(approved);
+
+    const output = {
+      approved: true,
+      actor: decisionInput.actor,
+      comment: decisionInput.comment ?? '',
+      decidedAt: nowIso
+    };
+    const stepDef = compiled.stepMap.get(stepId);
+    if (stepDef?.outputContract) {
+      validateStepContract(stepId, 'output', stepDef.outputContract, output);
+    }
+
+    this.store.upsertStepExecution({
+      ...stepExec,
+      status: 'succeeded',
+      output,
+      completedAt: nowIso,
+      durationMs: stepExec.startedAt
+        ? Math.max(0, nowDate.getTime() - new Date(stepExec.startedAt).getTime())
+        : 0
+    });
+    this.store.updateRun({
+      ...run,
+      status: 'running',
+      updatedAt: nowIso
+    });
+
+    this.emit(
+      runId,
+      'approval_resolved',
+      {
+        decision: 'approve',
+        actor: decisionInput.actor,
+        comment: decisionInput.comment ?? ''
+      },
+      stepId
+    );
+    this.emit(
+      runId,
+      'step_succeeded',
+      { stepName: stepExec.stepName, output },
+      stepId
+    );
+
+    return this.advanceRun(runId, workflow, compiled);
+  }
+
   getRunDetail(runId: string): RunDetailResponse {
     const run = this.store.getRun(runId);
     if (!run) throw new RunNotFoundError(runId);
@@ -550,7 +700,7 @@ export class WorkflowRunner {
           stepId: step.id,
           workflowId: workflow.id,
           prompt,
-          approverRole: approverRole,
+          approverRole,
           status: 'pending',
           payload,
           createdAt: startedIso,
