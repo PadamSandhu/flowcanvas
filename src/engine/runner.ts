@@ -428,6 +428,101 @@ export class WorkflowRunner {
     return this.advanceRun(runId, workflow, compiled);
   }
 
+  async replayRun(
+    baselineRunId: string,
+    opts?: { input?: Record<string, unknown> }
+  ): Promise<{ run: WorkflowRun; report: ReplayReport }> {
+    const baselineRun = this.store.getRun(baselineRunId);
+    if (!baselineRun) throw new RunNotFoundError(baselineRunId);
+
+    const workflow = this.store.getWorkflow(baselineRun.workflowId);
+    if (!workflow) throw new WorkflowNotFoundError(baselineRun.workflowId);
+
+    const baselineSteps = this.store.getStepExecutions(baselineRunId);
+    const fixtures = this.store.listReplayFixtures(baselineRunId);
+    const fixtureMap = new Map<string, ReplayFixture>();
+    for (const fixture of fixtures) {
+      fixtureMap.set(fixture.stepId, fixture);
+    }
+
+    const replayRun = await this.startRun(
+      workflow.id,
+      opts?.input ?? baselineRun.input,
+      {
+        replayFromRunId: baselineRunId,
+        fixtures: fixtureMap
+      }
+    );
+
+    const replaySteps = this.store.getStepExecutions(replayRun.id);
+    const baselineById = new Map(baselineSteps.map((s) => [s.stepId, s]));
+    const replayById = new Map(replaySteps.map((s) => [s.stepId, s]));
+    const allStepIds = Array.from(
+      new Set([
+        ...workflow.steps.map((s) => s.id),
+        ...baselineSteps.map((s) => s.stepId),
+        ...replaySteps.map((s) => s.stepId)
+      ])
+    );
+
+    const entries: ReplayDiffEntry[] = allStepIds.map((stepId) => {
+      const base = baselineById.get(stepId);
+      const rep = replayById.get(stepId);
+      const stepName = rep?.stepName ?? base?.stepName ?? stepId;
+
+      if (!base && rep) {
+        return {
+          stepId,
+          stepName,
+          statusChanged: true,
+          replayStatus: rep.status,
+          diffKind: 'added',
+          replayOutput: rep.output,
+          changedFields: ['<added>']
+        };
+      }
+      if (base && !rep) {
+        return {
+          stepId,
+          stepName,
+          statusChanged: true,
+          baselineStatus: base.status,
+          diffKind: 'removed',
+          baselineOutput: base.output,
+          changedFields: ['<removed>']
+        };
+      }
+
+      const statusChanged = base!.status !== rep!.status;
+      const changedFields = collectChangedFields(base!.output, rep!.output);
+      const diffKind =
+        statusChanged || changedFields.length > 0 ? 'changed' : 'unchanged';
+
+      return {
+        stepId,
+        stepName,
+        statusChanged,
+        baselineStatus: base!.status,
+        replayStatus: rep!.status,
+        diffKind,
+        baselineOutput: base!.output,
+        replayOutput: rep!.output,
+        changedFields
+      };
+    });
+
+    const report: ReplayReport = {
+      baselineRunId,
+      replayRunId: replayRun.id,
+      workflowId: workflow.id,
+      matched: entries.every((e) => e.diffKind === 'unchanged'),
+      entries,
+      createdAt: this.nowIso()
+    };
+
+    return { run: replayRun, report };
+  }
+
   getRunDetail(runId: string): RunDetailResponse {
     const run = this.store.getRun(runId);
     if (!run) throw new RunNotFoundError(runId);
