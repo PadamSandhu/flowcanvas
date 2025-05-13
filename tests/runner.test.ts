@@ -169,4 +169,57 @@ describe('WorkflowRunner durable execution, approvals, retries, and replay', () 
     store.close();
   });
 
+  it('persists checkpoint at human_approval to SQLite and resumes after fresh store reload', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowcanvas-test-'));
+    const dbFile = path.join(tmpDir, 'workflow.sqlite');
+    let currentTime = new Date('2025-07-10T10:00:00.000Z');
+
+    const storeA = await WorkflowStore.create(dbFile);
+    storeA.saveWorkflow(createPayoutWorkflow(currentTime.toISOString()));
+
+    const runnerA = new WorkflowRunner({
+      store: storeA,
+      clock: () => currentTime,
+      httpTransport: async (req) => {
+        if (req.url.includes('/score')) {
+          return { status: 200, body: { score: 88, tier: 'high' } };
+        }
+        return { status: 200, body: { clear: true } };
+      }
+    });
+
+    const paused = await runnerA.startRun('wf_payout_test', {
+      vendorId: 'vnd_meridian_freight',
+      amount: 24000
+    });
+
+    expect(paused.status).toBe('waiting_approval');
+    storeA.close();
+
+    currentTime = new Date('2025-07-10T10:05:00.000Z');
+    const storeB = await WorkflowStore.create(dbFile);
+    const runnerB = new WorkflowRunner({
+      store: storeB,
+      clock: () => currentTime,
+      httpTransport: async () => ({ status: 200, body: { settled: true } })
+    });
+
+    const resumed = await runnerB.resumeApproval(paused.id, 'treasury_gate', {
+      decision: 'approve',
+      actor: 'nadia.patel@treasury',
+      comment: 'Verified invoice #INV-9041'
+    });
+
+    expect(resumed.status).toBe('succeeded');
+    const detail = runnerB.getRunDetail(paused.id);
+    expect(detail.steps.find((s) => s.stepId === 'settle')?.status).toBe(
+      'succeeded'
+    );
+    expect(detail.approvals[0].status).toBe('approved');
+    expect(detail.approvals[0].actor).toBe('nadia.patel@treasury');
+
+    storeB.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
 });
