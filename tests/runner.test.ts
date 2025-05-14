@@ -222,4 +222,106 @@ describe('WorkflowRunner durable execution, approvals, retries, and replay', () 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('halts cleanly on rejection and enforces approval expiry deadlines', async () => {
+    const store = await WorkflowStore.create(':memory:');
+    let clockTime = new Date('2025-08-01T08:00:00.000Z');
+    store.saveWorkflow(createPayoutWorkflow(clockTime.toISOString()));
+
+    const runner = new WorkflowRunner({
+      store,
+      clock: () => clockTime,
+      httpTransport: async (req) => {
+        if (req.url.includes('/score')) {
+          return { status: 200, body: { score: 91, tier: 'high' } };
+        }
+        return { status: 200, body: { clear: true } };
+      }
+    });
+
+    const runReject = await runner.startRun('wf_payout_test', {
+      vendorId: 'vnd_westport',
+      amount: 19000
+    });
+    const rejected = await runner.resumeApproval(
+      runReject.id,
+      'treasury_gate',
+      {
+        decision: 'reject',
+        actor: 'marcus.chen@treasury',
+        comment: 'Missing W-9 verification'
+      }
+    );
+    expect(rejected.status).toBe('failed');
+    expect(
+      runner.getRunDetail(runReject.id).steps.find((s) => s.stepId === 'settle')
+        ?.status
+    ).toBe('skipped');
+
+    const runExpire = await runner.startRun('wf_payout_test', {
+      vendorId: 'vnd_atlas_cargo',
+      amount: 31000
+    });
+    clockTime = new Date('2025-08-01T08:20:00.000Z');
+
+    await expect(
+      runner.resumeApproval(runExpire.id, 'treasury_gate', {
+        decision: 'approve',
+        actor: 'nadia.patel@treasury'
+      })
+    ).rejects.toThrowError(ApprovalExpiredError);
+
+    expect(store.getRun(runExpire.id)?.status).toBe('failed');
+    expect(
+      store.getApprovalRequest(runExpire.id, 'treasury_gate')?.status
+    ).toBe('expired');
+    store.close();
+  });
+
+  it('replays captured external fixtures deterministically and diffs changed outputs', async () => {
+    const store = await WorkflowStore.create(':memory:');
+    const hub = new SseEventHub();
+    const now = '2025-09-01T14:00:00.000Z';
+    store.saveWorkflow(createPayoutWorkflow(now));
+
+    let transportCalls = 0;
+    const runner = new WorkflowRunner({
+      store,
+      hub,
+      clock: () => new Date(now),
+      httpTransport: async (req) => {
+        transportCalls += 1;
+        if (req.url.includes('/score')) {
+          return { status: 200, body: { score: 30, tier: 'low' } };
+        }
+        return { status: 200, body: { clear: true } };
+      }
+    });
+
+    const baseline = await runner.startRun('wf_payout_test', {
+      vendorId: 'vnd_pacific_freight',
+      amount: 1200
+    });
+    expect(baseline.status).toBe('succeeded');
+    const callsDuringBaseline = transportCalls;
+
+    const sameReplay = await runner.replayRun(baseline.id);
+    expect(transportCalls).toBe(callsDuringBaseline);
+    expect(sameReplay.report.matched).toBe(true);
+    expect(
+      sameReplay.report.entries.every((e) => e.diffKind === 'unchanged')
+    ).toBe(true);
+
+    const diffReplay = await runner.replayRun(baseline.id, {
+      input: { vendorId: 'vnd_pacific_freight', amount: 4500 }
+    });
+    expect(transportCalls).toBe(callsDuringBaseline);
+    expect(diffReplay.report.matched).toBe(false);
+    const prepareDiff = diffReplay.report.entries.find(
+      (e) => e.stepId === 'prepare'
+    )!;
+    expect(prepareDiff.diffKind).toBe('changed');
+    expect(prepareDiff.changedFields).toContain('amount');
+    store.close();
+  });
+
 });
