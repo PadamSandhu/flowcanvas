@@ -1,0 +1,177 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
+import { z } from 'zod';
+import { DagValidationError, compileDag, computeDagLayout } from '../engine/dag';
+import { ContractValidationError } from '../engine/contracts';
+import {
+  ApprovalAlreadyDecidedError,
+  ApprovalExpiredError,
+  ApprovalNotFoundError,
+  RunNotFoundError,
+  WorkflowNotFoundError,
+  WorkflowRunner
+} from '../engine/runner';
+import { ApprovalStatus, StepDef, WorkflowDef } from '../shared/types';
+import { SseEventHub, isTerminalSseEvent } from './sse';
+import { WorkflowStore } from './store';
+
+const stepKindSchema = z.enum([
+  'http_request',
+  'transform',
+  'condition',
+  'human_approval',
+  'webhook_emit'
+]);
+
+const retryPolicySchema = z.object({
+  maxAttempts: z.number().int().min(1).max(10),
+  initialDelayMs: z.number().int().min(0).max(60000),
+  backoffFactor: z.number().min(1).max(10),
+  maxDelayMs: z.number().int().min(0).max(300000).optional(),
+  retryableStatuses: z.array(z.number().int()).optional()
+});
+
+const stepSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: stepKindSchema,
+  config: z.record(z.unknown()),
+  inputContract: z.any().optional(),
+  outputContract: z.any().optional(),
+  retry: retryPolicySchema.optional()
+});
+
+const edgeSchema = z.object({
+  id: z.string().min(1),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  when: z.string().optional(),
+  label: z.string().optional()
+});
+
+const createWorkflowSchema = z.object({
+  id: z.string().min(1).optional(),
+  name: z.string().min(1),
+  version: z.number().int().min(1).optional(),
+  description: z.string().optional(),
+  entryStepId: z.string().min(1).optional(),
+  steps: z.array(stepSchema).min(1),
+  edges: z.array(edgeSchema)
+});
+
+const startRunSchema = z.object({
+  input: z.record(z.unknown()).default({})
+});
+
+const approvalDecisionSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  actor: z.string().min(1),
+  comment: z.string().optional()
+});
+
+const replaySchema = z.object({
+  input: z.record(z.unknown()).optional()
+});
+
+export interface AppDependencies {
+  store: WorkflowStore;
+  runner: WorkflowRunner;
+  hub: SseEventHub;
+}
+
+export function createApp(deps: AppDependencies): Hono {
+  const { store, runner, hub } = deps;
+  const app = new Hono();
+
+  app.use('/api/*', cors());
+
+  app.get('/api/health', (c) => {
+    return c.json({
+      status: 'ok',
+      service: 'flowcanvas',
+      timestamp: new Date().toISOString()
+    });
+  });
+
+  app.get('/api/workflows', (c) => {
+    const workflows = store.listWorkflows();
+    return c.json({ workflows });
+  });
+
+  app.post('/api/workflows', async (c) => {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = createWorkflowSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: 'Workflow payload validation failed',
+          issues: parsed.error.issues
+        },
+        400
+      );
+    }
+
+    const data = parsed.data;
+    try {
+      compileDag(data.steps as StepDef[], data.edges, data.entryStepId);
+    } catch (err) {
+      if (err instanceof DagValidationError) {
+        return c.json(
+          {
+            error: err.message,
+            code: err.code,
+            details: err.details
+          },
+          400
+        );
+      }
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const id = data.id ?? `wf_${crypto.randomBytes(5).toString('hex')}`;
+    const workflow: WorkflowDef = {
+      id,
+      name: data.name,
+      version: data.version ?? 1,
+      description: data.description ?? '',
+      entryStepId: data.entryStepId,
+      steps: data.steps as StepDef[],
+      edges: data.edges,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    store.saveWorkflow(workflow);
+    const layout = computeDagLayout(
+      workflow.steps,
+      workflow.edges,
+      workflow.entryStepId
+    );
+    return c.json({ workflow, layout }, 201);
+  });
+
+  app.get('/api/workflows/:id', (c) => {
+    const workflow = store.getWorkflow(c.req.param('id'));
+    if (!workflow) {
+      return c.json({ error: 'Workflow not found' }, 404);
+    }
+    const layout = computeDagLayout(
+      workflow.steps,
+      workflow.edges,
+      workflow.entryStepId
+    );
+    const runs = store.listRuns(workflow.id);
+    return c.json({ workflow, layout, runs });
+  });
+
+  return app;
+}
