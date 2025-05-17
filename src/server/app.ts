@@ -173,5 +173,56 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({ workflow, layout, runs });
   });
 
+  app.post('/api/workflows/:id/runs', async (c) => {
+    const workflowId = c.req.param('id');
+    let raw: unknown = {};
+    try {
+      const text = await c.req.text();
+      raw = text.length > 0 ? JSON.parse(text) : {};
+    } catch {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = startRunSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: 'Invalid run input', issues: parsed.error.issues },
+        400
+      );
+    }
+
+    try {
+      const run = await runner.startRun(workflowId, parsed.data.input);
+      const detail = runner.getRunDetail(run.id);
+      return c.json(detail, 201);
+    } catch (err) {
+      if (err instanceof WorkflowNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      if (err instanceof ContractValidationError) {
+        return c.json({ error: err.message, issues: err.issues }, 400);
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/runs', (c) => {
+    const workflowId = c.req.query('workflowId');
+    const runs = store.listRuns(workflowId);
+    return c.json({ runs });
+  });
+
+  app.get('/api/runs/:runId', (c) => {
+    try {
+      const detail = runner.getRunDetail(c.req.param('runId'));
+      return c.json(detail);
+    } catch (err) {
+      if (err instanceof RunNotFoundError || err instanceof WorkflowNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      throw err;
+    }
+  });
+
   return app;
 }
