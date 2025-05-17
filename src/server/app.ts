@@ -300,5 +300,80 @@ export function createApp(deps: AppDependencies): Hono {
     }
   });
 
+  app.get('/api/runs/:runId/events', (c) => {
+    const runId = c.req.param('runId');
+    const run = store.getRun(runId);
+    if (!run) {
+      return c.json({ error: `Run "${runId}" not found` }, 404);
+    }
+
+    return streamSSE(c, async (stream) => {
+      const history = store.listRunEvents(runId);
+      let lastId = 0;
+      for (const evt of history) {
+        lastId = Math.max(lastId, evt.id);
+        await stream.writeSSE({
+          id: String(evt.id),
+          event: evt.type,
+          data: JSON.stringify(evt)
+        });
+      }
+
+      const latestRun = store.getRun(runId);
+      const alreadyDone =
+        latestRun &&
+        (latestRun.status === 'succeeded' ||
+          latestRun.status === 'failed' ||
+          latestRun.status === 'cancelled');
+
+      if (alreadyDone) {
+        return;
+      }
+
+      await new Promise<void>((resolve) => {
+        let closed = false;
+        const finish = () => {
+          if (closed) return;
+          closed = true;
+          clearInterval(keepAlive);
+          unsubscribe();
+          resolve();
+        };
+
+        const unsubscribe = hub.subscribe(runId, (evt) => {
+          if (evt.id <= lastId) return;
+          lastId = evt.id;
+          void stream
+            .writeSSE({
+              id: String(evt.id),
+              event: evt.type,
+              data: JSON.stringify(evt)
+            })
+            .then(() => {
+              if (isTerminalSseEvent(evt.type)) {
+                finish();
+              }
+            })
+            .catch(() => {
+              finish();
+            });
+        });
+
+        const keepAlive = setInterval(() => {
+          void stream
+            .writeSSE({
+              event: 'ping',
+              data: JSON.stringify({ timestamp: new Date().toISOString() })
+            })
+            .catch(() => finish());
+        }, 15000);
+
+        stream.onAbort(() => {
+          finish();
+        });
+      });
+    });
+  });
+
   return app;
 }
