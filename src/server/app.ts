@@ -224,5 +224,81 @@ export function createApp(deps: AppDependencies): Hono {
     }
   });
 
+  app.get('/api/approvals', (c) => {
+    const statusParam = c.req.query('status') as ApprovalStatus | undefined;
+    const approvals = store.listApprovals(statusParam);
+    return c.json({ approvals });
+  });
+
+  app.post('/api/runs/:runId/approvals/:stepId', async (c) => {
+    const runId = c.req.param('runId');
+    const stepId = c.req.param('stepId');
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = approvalDecisionSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: 'Invalid approval decision', issues: parsed.error.issues },
+        400
+      );
+    }
+
+    try {
+      await runner.resumeApproval(runId, stepId, parsed.data);
+      const detail = runner.getRunDetail(runId);
+      return c.json(detail, 200);
+    } catch (err) {
+      if (
+        err instanceof RunNotFoundError ||
+        err instanceof ApprovalNotFoundError
+      ) {
+        return c.json({ error: err.message }, 404);
+      }
+      if (err instanceof ApprovalAlreadyDecidedError) {
+        return c.json({ error: err.message }, 409);
+      }
+      if (err instanceof ApprovalExpiredError) {
+        return c.json({ error: err.message }, 410);
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/runs/:runId/replay', async (c) => {
+    const runId = c.req.param('runId');
+    let raw: unknown = {};
+    try {
+      const text = await c.req.text();
+      raw = text.length > 0 ? JSON.parse(text) : {};
+    } catch {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = replaySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: 'Invalid replay payload', issues: parsed.error.issues },
+        400
+      );
+    }
+
+    try {
+      const result = await runner.replayRun(runId, {
+        input: parsed.data.input
+      });
+      return c.json(result, 201);
+    } catch (err) {
+      if (err instanceof RunNotFoundError || err instanceof WorkflowNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      throw err;
+    }
+  });
+
   return app;
 }
