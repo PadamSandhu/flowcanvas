@@ -176,6 +176,139 @@ export function buildSeedWorkflows(now = new Date().toISOString()): WorkflowDef[
         { id: 'e9', from: 'auto_disburse', to: 'emit_audit_hook' }
       ]
     },
+    {
+      id: 'wf_config_rollout',
+      name: 'Production Config Rollout Gate',
+      version: 1,
+      description:
+        'Validates cluster canary health, enforces SRE lead sign-off, applies global runtime configuration, and notifies deployment audit stream.',
+      entryStepId: 'prepare_manifest',
+      createdAt: now,
+      updatedAt: now,
+      steps: [
+        {
+          id: 'prepare_manifest',
+          name: 'Build Config Manifest',
+          kind: 'transform',
+          config: {
+            mapping: {
+              service: '{{input.service}}',
+              revision: '{{input.revision}}',
+              region: '{{input.region}}'
+            }
+          }
+        },
+        {
+          id: 'preflight_canary',
+          name: 'Verify Canary Error Budget',
+          kind: 'http_request',
+          config: {
+            url: 'sim://telemetry/canary-check',
+            method: 'POST',
+            body: {
+              service: '{{steps.prepare_manifest.output.service}}',
+              revision: '{{steps.prepare_manifest.output.revision}}'
+            }
+          }
+        },
+        {
+          id: 'sre_approval',
+          name: 'Release Captain Sign-Off',
+          kind: 'human_approval',
+          config: {
+            prompt:
+              'Promote {{input.service}} revision {{input.revision}} to production ({{input.region}})?',
+            approverRole: 'release_captain',
+            timeoutSeconds: 43200
+          }
+        },
+        {
+          id: 'apply_rollout',
+          name: 'Promote Cluster Config',
+          kind: 'http_request',
+          config: {
+            url: 'sim://control-plane/apply',
+            method: 'POST',
+            body: {
+              service: '{{input.service}}',
+              revision: '{{input.revision}}',
+              approver: '{{steps.sre_approval.output.actor}}'
+            }
+          }
+        },
+        {
+          id: 'notify_deploy',
+          name: 'Publish Release Event',
+          kind: 'webhook_emit',
+          config: {
+            url: 'sim://webhooks/releases',
+            eventType: 'config.promoted',
+            payload: {
+              service: '{{input.service}}',
+              revision: '{{input.revision}}'
+            }
+          }
+        }
+      ],
+      edges: [
+        { id: 'c1', from: 'prepare_manifest', to: 'preflight_canary' },
+        { id: 'c2', from: 'preflight_canary', to: 'sre_approval' },
+        { id: 'c3', from: 'sre_approval', to: 'apply_rollout' },
+        { id: 'c4', from: 'apply_rollout', to: 'notify_deploy' }
+      ]
+    },
+    {
+      id: 'wf_settlement_recon',
+      name: 'Merchant Settlement Reconciliation',
+      version: 1,
+      description:
+        'Aggregates clearing totals against ledger entries and routes mismatches to exception handling.',
+      entryStepId: 'load_batch',
+      createdAt: now,
+      updatedAt: now,
+      steps: [
+        {
+          id: 'load_batch',
+          name: 'Normalize Settlement Batch',
+          kind: 'transform',
+          config: {
+            mapping: {
+              batchId: '{{input.batchId}}',
+              expectedAmount: '{{input.expectedAmount}}'
+            }
+          }
+        },
+        {
+          id: 'fetch_clearing_totals',
+          name: 'Fetch Clearing Totals',
+          kind: 'http_request',
+          config: {
+            url: 'sim://clearing/totals',
+            method: 'POST',
+            body: {
+              batchId: '{{steps.load_batch.output.batchId}}'
+            }
+          }
+        },
+        {
+          id: 'post_ledger',
+          name: 'Emit Reconciliation Notice',
+          kind: 'webhook_emit',
+          config: {
+            url: 'sim://webhooks/recon',
+            eventType: 'settlement.reconciled',
+            payload: {
+              batchId: '{{input.batchId}}',
+              expectedAmount: '{{input.expectedAmount}}'
+            }
+          }
+        }
+      ],
+      edges: [
+        { id: 'r1', from: 'load_batch', to: 'fetch_clearing_totals' },
+        { id: 'r2', from: 'fetch_clearing_totals', to: 'post_ledger' }
+      ]
+    }
   ];
 }
 
