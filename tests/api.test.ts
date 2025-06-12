@@ -48,4 +48,105 @@ describe('Hono HTTP & SSE API', () => {
     store.close();
   });
 
+  it('creates workflows, executes runs, approves gates, replays, and streams SSE events', async () => {
+    const { app, store } = await createTestServer();
+
+    const createRes = await app.request('/api/workflows', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'wf_release_check',
+        name: 'Canary Release Approval',
+        description: 'Requires SRE approval before webhook emit',
+        steps: [
+          {
+            id: 'prep',
+            name: 'Prepare Release',
+            kind: 'transform',
+            config: { mapping: { service: '{{input.service}}' } }
+          },
+          {
+            id: 'gate',
+            name: 'SRE Gate',
+            kind: 'human_approval',
+            config: {
+              prompt: 'Approve release for {{input.service}}',
+              approverRole: 'release_captain'
+            }
+          },
+          {
+            id: 'emit',
+            name: 'Emit Release Hook',
+            kind: 'webhook_emit',
+            config: {
+              url: 'sim://webhooks/release',
+              eventType: 'release.promoted',
+              payload: { service: '{{steps.prep.output.service}}' }
+            }
+          }
+        ],
+        edges: [
+          { id: 'r1', from: 'prep', to: 'gate' },
+          { id: 'r2', from: 'gate', to: 'emit' }
+        ]
+      })
+    });
+    expect(createRes.status).toBe(201);
+
+    const startRes = await app.request('/api/workflows/wf_release_check/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: { service: 'ledger-settlement-api' } })
+    });
+    expect(startRes.status).toBe(201);
+    const started = (await startRes.json()) as {
+      run: { id: string; status: string };
+    };
+    expect(started.run.status).toBe('waiting_approval');
+
+    const approveRes = await app.request(
+      `/api/runs/${started.run.id}/approvals/gate`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          decision: 'approve',
+          actor: 'elena.rodriguez@sre',
+          comment: 'Canary p99 steady'
+        })
+      }
+    );
+    expect(approveRes.status).toBe(200);
+    const approved = (await approveRes.json()) as {
+      run: { status: string };
+      steps: Array<{ stepId: string; status: string }>;
+    };
+    expect(approved.run.status).toBe('succeeded');
+    expect(approved.steps.find((s) => s.stepId === 'emit')?.status).toBe(
+      'succeeded'
+    );
+
+    const replayRes = await app.request(`/api/runs/${started.run.id}/replay`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    expect(replayRes.status).toBe(201);
+    const replay = (await replayRes.json()) as {
+      report: { matched: boolean };
+    };
+    expect(replay.report.matched).toBe(true);
+
+    const sseRes = await app.request(`/api/runs/${started.run.id}/events`);
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+    const sseBody = await sseRes.text();
+    expect(sseBody).toContain('event: run_started');
+    expect(sseBody).toContain('event: approval_required');
+    expect(sseBody).toContain('event: approval_resolved');
+    expect(sseBody).toContain('event: run_completed');
+
+    store.close();
+  });
+
 });
