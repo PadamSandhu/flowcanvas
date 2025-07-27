@@ -99,7 +99,7 @@ export function DagCanvas({
                 <path
                   d={edge.path}
                   fill="none"
-                  stroke="#4f6789"
+                  stroke={isActive ? '#38bdf8' : isSkipped ? '#273449' : '#4f6789'}
                   strokeWidth={isActive ? 2.2 : 1.6}
                   strokeDasharray={edge.when ? '5 4' : undefined}
                   markerEnd={
