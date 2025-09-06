@@ -1,0 +1,24 @@
+services:
+  api:
+    build: .
+    command: npx tsx src/server/index.ts
+    environment:
+      PORT: "4100"
+      FLOWCANVAS_DB_PATH: /data/flowcanvas.sqlite
+    ports:
+      - "4100:4100"
+    volumes:
+      - flowcanvas_data:/data
+
+  web:
+    build: .
+    command: npm run start
+    environment:
+      FLOWCANVAS_API_URL: http://api:4100
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  flowcanvas_data:
