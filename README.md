@@ -24,6 +24,15 @@ In a second terminal, start the Next.js studio UI:
 npm run web
 ```
 
+## API Endpoints
+
+- `GET /api/health`
+- `GET /api/workflows`, `POST /api/workflows`, `GET /api/workflows/:id`
+- `POST /api/workflows/:id/runs`, `GET /api/runs`, `GET /api/runs/:runId`
+- `GET /api/approvals`, `POST /api/runs/:runId/approvals/:stepId`
+- `POST /api/runs/:runId/replay`
+- `GET /api/runs/:runId/events` (Server-Sent Events)
+
 ## License
 
 MIT
