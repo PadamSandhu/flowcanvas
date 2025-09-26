@@ -27,9 +27,13 @@ export function computeBackoffDelayMs(policy: RetryPolicy, attempt: number): num
   return Math.min(Math.round(raw), cap);
 }
 
-export function isRetryableError(err: unknown, _policy: RetryPolicy): boolean {
-  if (err instanceof RetryableStepError && err.nonRetryable) {
-    return false;
+export function isRetryableError(err: unknown, policy: RetryPolicy): boolean {
+  if (err instanceof RetryableStepError) {
+    if (err.nonRetryable) return false;
+    if (typeof err.statusCode === 'number' && policy.retryableStatuses) {
+      return policy.retryableStatuses.includes(err.statusCode);
+    }
+    return true;
   }
   return true;
 }
