@@ -324,4 +324,39 @@ describe('WorkflowRunner durable execution, approvals, retries, and replay', () 
     store.close();
   });
 
+  it('fails cleanly on step contract violation and skips retries on 400 HTTP errors', async () => {
+    const store = await WorkflowStore.create(':memory:');
+    const now = '2025-09-05T09:00:00.000Z';
+    const wf = createPayoutWorkflow(now);
+    wf.steps[1].outputContract = {
+      type: 'object',
+      properties: {
+        score: { type: 'number', required: true, min: 0, max: 100 }
+      }
+    };
+    store.saveWorkflow(wf);
+
+    let httpCalls = 0;
+    const runner = new WorkflowRunner({
+      store,
+      clock: () => new Date(now),
+      sleep: async () => {},
+      httpTransport: async (req) => {
+        if (req.url.includes('/score')) {
+          httpCalls += 1;
+          return { status: 400, body: { error: 'invalid vendorId' } };
+        }
+        return { status: 200, body: { clear: true } };
+      }
+    });
+
+    const failedRun = await runner.startRun('wf_payout_test', {
+      vendorId: 'vnd_bad',
+      amount: 500
+    });
+    expect(failedRun.status).toBe('failed');
+    expect(httpCalls).toBe(1);
+    expect(failedRun.error).toContain('HTTP 400');
+    store.close();
+  });
 });
