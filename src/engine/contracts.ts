@@ -59,6 +59,14 @@ function buildFieldSchema(def: ContractFieldDef): z.ZodTypeAny {
       base = z.boolean();
       break;
     }
+    case 'array': {
+      const itemSchema = def.items ? buildFieldSchema(def.items) : z.unknown();
+      let arr = z.array(itemSchema);
+      if (typeof def.min === 'number') arr = arr.min(def.min);
+      if (typeof def.max === 'number') arr = arr.max(def.max);
+      base = arr;
+      break;
+    }
     case 'object': {
       if (def.properties) {
         const shape: Record<string, z.ZodTypeAny> = {};
@@ -86,7 +94,7 @@ export function buildZodSchema(schemaDef: ContractSchemaDef): z.ZodTypeAny {
     shape[key] = buildFieldSchema(fieldDef);
   }
   const obj = z.object(shape);
-  return obj.passthrough();
+  return schemaDef.additionalProperties === false ? obj.strict() : obj.passthrough();
 }
 
 export function validateStepContract(
