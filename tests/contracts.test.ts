@@ -7,6 +7,7 @@ import { ContractSchemaDef } from '../src/shared/types';
 
 const payoutContract: ContractSchemaDef = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     vendorId: { type: 'string', required: true, min: 3 },
     amount: { type: 'number', required: true, min: 1, max: 500000 },
@@ -34,9 +35,42 @@ describe('Step Zod contract validation', () => {
       validateStepContract('score_risk', 'output', payoutContract, {
         vendorId: 'ab',
         amount: 0,
-        currency: 'JPY'
+        currency: 'JPY',
+        extraField: 'disallowed'
       })
     ).toThrowError(ContractValidationError);
   });
 
+  it('validates nested object and array item constraints', () => {
+    const nestedContract: ContractSchemaDef = {
+      type: 'object',
+      properties: {
+        lineItems: {
+          type: 'array',
+          required: true,
+          min: 1,
+          items: {
+            type: 'object',
+            required: true,
+            properties: {
+              sku: { type: 'string', required: true },
+              qty: { type: 'number', required: true, min: 1 }
+            }
+          }
+        }
+      }
+    };
+
+    expect(
+      validateStepContract('batch', 'input', nestedContract, {
+        lineItems: [{ sku: 'settlement-fee', qty: 2 }]
+      })
+    ).toEqual({ lineItems: [{ sku: 'settlement-fee', qty: 2 }] });
+
+    expect(() =>
+      validateStepContract('batch', 'input', nestedContract, {
+        lineItems: []
+      })
+    ).toThrowError(ContractValidationError);
+  });
 });
