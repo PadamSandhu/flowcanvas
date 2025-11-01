@@ -75,6 +75,9 @@ type TokenType =
   | 'NOT'
   | 'LPAREN'
   | 'RPAREN'
+  | 'LBRACKET'
+  | 'RBRACKET'
+  | 'COMMA'
   | 'OP'
   | 'STRING'
   | 'NUMBER'
@@ -143,6 +146,21 @@ function tokenizeExpression(expr: string): Token[] {
       i += 1;
       continue;
     }
+    if (ch === '[') {
+      tokens.push({ type: 'LBRACKET', value: '[' });
+      i += 1;
+      continue;
+    }
+    if (ch === ']') {
+      tokens.push({ type: 'RBRACKET', value: ']' });
+      i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      tokens.push({ type: 'COMMA', value: ',' });
+      i += 1;
+      continue;
+    }
 
     if (expr.slice(i, i + 2) === '{{') {
       const end = expr.indexOf('}}', i + 2);
@@ -192,6 +210,8 @@ function tokenizeExpression(expr: string): Token[] {
         tokens.push({ type: 'BOOLEAN', value: word });
       } else if (word === 'null') {
         tokens.push({ type: 'NULL', value: 'null' });
+      } else if (word === 'contains' || word === 'in') {
+        tokens.push({ type: 'OP', value: word });
       } else {
         tokens.push({ type: 'REF', value: word });
       }
@@ -282,6 +302,23 @@ class ExpressionParser {
       }
       this.consume();
       return inner;
+    }
+
+    if (tok.type === 'LBRACKET') {
+      this.consume();
+      const items: unknown[] = [];
+      if (this.peek()?.type !== 'RBRACKET') {
+        items.push(this.parsePrimary());
+        while (this.peek()?.type === 'COMMA') {
+          this.consume();
+          items.push(this.parsePrimary());
+        }
+      }
+      if (this.peek()?.type !== 'RBRACKET') {
+        throw new Error('Missing closing bracket');
+      }
+      this.consume();
+      return items;
     }
 
     this.consume();
