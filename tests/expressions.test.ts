@@ -55,12 +55,39 @@ describe('Expression interpolation and condition predicates', () => {
     expect(resolvePath(sampleContext, 'input.prototype')).toBeUndefined();
   });
 
-  it('evaluates compound boolean comparisons deterministically', () => {
+  it('evaluates compound boolean and comparison predicates deterministically', () => {
     expect(
       evaluateCondition(
         '{{steps.enrich_risk.output.score}} >= 75 && {{input.currency}} == "USD"',
         sampleContext
       )
     ).toBe(true);
+
+    expect(
+      evaluateCondition(
+        '{{steps.enrich_risk.output.score}} < 50 || {{input.currency}} == "EUR"',
+        sampleContext
+      )
+    ).toBe(false);
+
+    expect(
+      evaluateCondition(
+        '{{input.tags}} contains "cross-border" && {{input.currency}} in ["USD", "CAD"]',
+        sampleContext
+      )
+    ).toBe(true);
+  });
+
+  it('supports unary negation, inequality, and rejects malformed templates', () => {
+    expect(
+      evaluateCondition(
+        '!({{steps.enrich_risk.output.score}} < 50) && {{input.currency}} != "EUR"',
+        sampleContext
+      )
+    ).toBe(true);
+
+    expect(() =>
+      evaluateCondition('{{input.amount >= 10', sampleContext)
+    ).toThrow();
   });
 });
