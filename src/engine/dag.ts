@@ -150,7 +150,16 @@ export function compileDag(
     inDegree.set(step.id, 0);
   }
 
+  const seenEdgeIds = new Set<string>();
   for (const edge of edges) {
+    if (seenEdgeIds.has(edge.id)) {
+      throw new DagValidationError(
+        'DUPLICATE_EDGE',
+        `Duplicate edge id "${edge.id}"`,
+        [edge.id]
+      );
+    }
+    seenEdgeIds.add(edge.id);
 
     if (!stepMap.has(edge.from)) {
       throw new DagValidationError(
