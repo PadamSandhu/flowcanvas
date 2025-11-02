@@ -138,15 +138,16 @@ export function createApp(deps: AppDependencies): Hono {
 
     const now = new Date().toISOString();
     const id = data.id ?? `wf_${crypto.randomBytes(5).toString('hex')}`;
+    const existing = store.getWorkflow(id);
     const workflow: WorkflowDef = {
       id,
       name: data.name,
-      version: data.version ?? 1,
+      version: data.version ?? (existing ? existing.version + 1 : 1),
       description: data.description ?? '',
       entryStepId: data.entryStepId,
       steps: data.steps as StepDef[],
       edges: data.edges,
-      createdAt: now,
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now
     };
 
