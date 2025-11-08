@@ -149,4 +149,52 @@ describe('Hono HTTP & SSE API', () => {
     store.close();
   });
 
+  it('lists workflows, approvals, and returns 409 on duplicate approval decision', async () => {
+    const { app, store } = await createTestServer();
+
+    const wfListRes = await app.request('/api/workflows');
+    expect(wfListRes.status).toBe(200);
+    const wfList = (await wfListRes.json()) as { workflows: Array<{ id: string }> };
+    expect(wfList.workflows.length).toBeGreaterThanOrEqual(3);
+
+    const startRes = await app.request('/api/workflows/wf_config_rollout/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        input: { service: 'ledger-api', revision: 'sha_94f1c', region: 'us-east-1' }
+      })
+    });
+    const started = (await startRes.json()) as { run: { id: string } };
+
+    const aprRes = await app.request('/api/approvals?status=pending');
+    expect(aprRes.status).toBe(200);
+    const aprJson = (await aprRes.json()) as {
+      approvals: Array<{ runId: string; stepId: string }>;
+    };
+    expect(aprJson.approvals.some((a) => a.runId === started.run.id)).toBe(true);
+
+    const firstDecision = await app.request(
+      `/api/runs/${started.run.id}/approvals/sre_approval`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: 'approve', actor: 'ravi.kumar@sre' })
+      }
+    );
+    expect(firstDecision.status).toBe(200);
+
+    const duplicateDecision = await app.request(
+      `/api/runs/${started.run.id}/approvals/sre_approval`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: 'approve', actor: 'ravi.kumar@sre' })
+      }
+    );
+    expect(duplicateDecision.status).toBe(409);
+
+    const missingRun = await app.request('/api/runs/run_nonexistent');
+    expect(missingRun.status).toBe(404);
+    store.close();
+  });
 });
