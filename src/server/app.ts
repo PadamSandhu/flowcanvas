@@ -308,6 +308,8 @@ export function createApp(deps: AppDependencies): Hono {
       return c.json({ error: `Run "${runId}" not found` }, 404);
     }
 
+    const once = c.req.query('once') === '1';
+
     return streamSSE(c, async (stream) => {
       const history = store.listRunEvents(runId);
       let lastId = 0;
@@ -327,7 +329,7 @@ export function createApp(deps: AppDependencies): Hono {
           latestRun.status === 'failed' ||
           latestRun.status === 'cancelled');
 
-      if (alreadyDone) {
+      if (once || alreadyDone) {
         return;
       }
 
