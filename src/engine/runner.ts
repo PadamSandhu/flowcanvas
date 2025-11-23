@@ -317,7 +317,9 @@ export class WorkflowRunner {
         status: 'failed',
         error: `Approval expired at ${approval.expiresAt}`,
         completedAt: nowIso,
-        durationMs: 0
+        durationMs: stepExec.startedAt
+          ? Math.max(0, nowDate.getTime() - new Date(stepExec.startedAt).getTime())
+          : 0
       });
       this.emit(
         runId,
