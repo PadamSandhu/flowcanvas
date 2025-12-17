@@ -356,6 +356,14 @@ export class WorkflowRunner {
           ? Math.max(0, nowDate.getTime() - new Date(stepExec.startedAt).getTime())
           : 0
       });
+      this.store.saveReplayFixture({
+        id: `fix_${crypto.randomBytes(6).toString('hex')}`,
+        runId,
+        stepId,
+        kind: 'human_approval',
+        output,
+        capturedAt: nowIso
+      });
       this.emit(
         runId,
         'approval_resolved',
@@ -403,6 +411,14 @@ export class WorkflowRunner {
       durationMs: stepExec.startedAt
         ? Math.max(0, nowDate.getTime() - new Date(stepExec.startedAt).getTime())
         : 0
+    });
+    this.store.saveReplayFixture({
+      id: `fix_${crypto.randomBytes(6).toString('hex')}`,
+      runId,
+      stepId,
+      kind: 'human_approval',
+      output,
+      capturedAt: nowIso
     });
     this.store.updateRun({
       ...run,
