@@ -450,6 +450,12 @@ dialog.approval-dialog {
   padding: 1.25rem;
 }
 
+dialog.approval-dialog:modal {
+  overscroll-behavior: contain;
+}
+
 dialog.approval-dialog::backdrop {
   background: rgba(5, 9, 15, 0.72);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
