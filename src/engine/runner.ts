@@ -109,6 +109,26 @@ function simulatedTransport(req: HttpRequestInput): HttpResponseOutput {
       }
     };
   }
+  if (req.url.includes('compliance')) {
+    return {
+      status: 200,
+      body: {
+        sanctionsClear: true,
+        jurisdiction: String(payload.country ?? 'US'),
+        checked: true
+      }
+    };
+  }
+  if (req.url.includes('payout') || req.url.includes('settlement')) {
+    return {
+      status: 200,
+      body: {
+        disbursed: true,
+        transferId: `tr_${crypto.randomBytes(4).toString('hex')}`,
+        amount: payload.amount ?? 0
+      }
+    };
+  }
   return {
     status: 200,
     body: {
