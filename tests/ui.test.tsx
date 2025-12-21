@@ -147,4 +147,15 @@ describe('Studio UI SSR rendering', () => {
     expect(badgeHtml).toContain('badge-waiting_approval');
   });
 
+  it('renders conditional edge labels in DagCanvas and empty state in StepInspector', () => {
+    const wf = buildSeedWorkflows('2025-10-01T00:00:00.000Z')[0];
+    const canvasHtml = ReactDOMServer.renderToString(
+      <DagCanvas steps={wf.steps} edges={wf.edges} entryStepId={wf.entryStepId} />
+    );
+    expect(canvasHtml).toContain('High Value / Risk');
+    expect(canvasHtml).toContain('Low Risk');
+
+    const emptyInspectorHtml = ReactDOMServer.renderToString(<StepInspector />);
+    expect(emptyInspectorHtml).toContain('Select a node on the canvas');
+  });
 });
