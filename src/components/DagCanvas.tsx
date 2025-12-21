@@ -106,6 +106,18 @@ export function DagCanvas({
                     isActive ? 'url(#fc-arrow-active)' : 'url(#fc-arrow)'
                   }
                 />
+                {(edge.label || edge.when) && (
+                  <text
+                    x={edge.labelX}
+                    y={edge.labelY}
+                    textAnchor="middle"
+                    fill="#93a4bd"
+                    fontSize="11"
+                    fontFamily="ui-monospace, monospace"
+                  >
+                    {edge.label ?? edge.when}
+                  </text>
+                )}
               </g>
             );
           })}
