@@ -60,9 +60,11 @@ export default function RunMonitorPage() {
     if (!isActive) return;
 
     const unsubscribe = subscribeRunEvents(runId, (evt) => {
-      setDetail((prev) =>
-        prev ? { ...prev, events: [...prev.events, evt] } : prev
-      );
+      setDetail((prev) => {
+        if (!prev) return prev;
+        const exists = prev.events.some((e) => e.id === evt.id);
+        return exists ? prev : { ...prev, events: [...prev.events, evt] };
+      });
       void loadDetail();
     });
 

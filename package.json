@@ -1,6 +1,6 @@
 {
   "name": "flowcanvas",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Visual DAG workflow runner with human-in-the-loop approval gates, JSON-Schema step validation, and streaming SSE logs.",
   "scripts": {
