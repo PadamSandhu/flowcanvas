@@ -20,11 +20,19 @@ export function ReplayDiffPanel({
   onReplay
 }: ReplayDiffPanelProps) {
   const [overrideText, setOverrideText] = useState('');
+  const [parseError, setParseError] = useState<string | null>(null);
+
   const handleRunReplay = async () => {
-    const parsed =
-      overrideText.trim().length > 0
-        ? (JSON.parse(overrideText) as Record<string, unknown>)
-        : undefined;
+    setParseError(null);
+    let parsed: Record<string, unknown> | undefined;
+    if (overrideText.trim().length > 0) {
+      try {
+        parsed = JSON.parse(overrideText) as Record<string, unknown>;
+      } catch {
+        setParseError('Override input must be valid JSON');
+        return;
+      }
+    }
     await onReplay(parsed);
   };
 
@@ -61,7 +69,9 @@ export function ReplayDiffPanel({
         />
       </div>
 
-      {error && <div className="error-banner">{error}</div>}
+      {(parseError || error) && (
+        <div className="error-banner">{parseError ?? error}</div>
+      )}
 
       {report && (
         <div>
