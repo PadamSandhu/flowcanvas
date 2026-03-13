@@ -43,6 +43,7 @@ export function ApprovalModal({
   if (!approval) return null;
 
   const handleAction = async (decision: 'approve' | 'reject') => {
+    if (!actor.trim()) return;
     await onSubmit({
       decision,
       actor: actor.trim(),
@@ -123,7 +124,7 @@ export function ApprovalModal({
         <button
           type="button"
           className="btn btn-danger"
-          disabled={submitting}
+          disabled={submitting || !actor.trim()}
           onClick={() => void handleAction('reject')}
         >
           Reject
@@ -131,7 +132,7 @@ export function ApprovalModal({
         <button
           type="button"
           className="btn btn-success"
-          disabled={submitting}
+          disabled={submitting || !actor.trim()}
           onClick={() => void handleAction('approve')}
         >
           Approve & Resume
