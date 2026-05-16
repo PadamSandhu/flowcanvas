@@ -210,7 +210,7 @@ export class WorkflowStore {
 
   listWorkflows(): WorkflowDef[] {
     const rows = this.queryAll(
-      'SELECT * FROM workflows ORDER BY name ASC'
+      'SELECT * FROM workflows ORDER BY updated_at DESC, name ASC'
     );
     return rows.map((row) => this.mapWorkflow(row));
   }
