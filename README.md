@@ -1,16 +1,8 @@
 # flowcanvas
 
-Visual DAG workflow runner with human-in-the-loop approval gates, Zod step input/output contracts, deterministic replay fixtures, and streaming SSE execution logs.
+Runs a series of tasks, some of which may require approval before proceeding. Tasks and their dependencies form a DAG, which is validated, as are inputs and expected outputs for each task using Zod. State is written to SQLite at each point requiring approval, and logs for the current task streamed to the client. Tasks may call out to external systems and record responses to allow subsequent runs to be replayed, and results compared. Written with Hono and Next.js.
 
-## Architecture
-
-- **DAG Compiler & Layout (`src/engine/dag.ts`)**: Kahn topological ordering, Tarjan SCC cycle detection, unreachable-node checks, and layered cubic-Bezier geometry calculation for SVG rendering.
-- **Expression & Predicate Evaluator (`src/engine/expressions.ts`)**: Safe template interpolation (`{{steps.enrich_risk.output.score}}`) and conditional edge guard evaluation without dynamic code execution.
-- **Contract Validation & Retries (`src/engine/contracts.ts`, `src/engine/retry.ts`)**: Runtime `zod` schema generation for step input/output contracts and exponential backoff retries.
-- **Durable Runner & Persistence (`src/engine/runner.ts`, `src/server/store.ts`, `src/server/sse.ts`)**: SQLite persistence (`sql.js`) for workflow definitions, runs, step checkpoints, approval requests, replay fixtures, and SSE event logs.
-- **API & Studio UI (`src/server/app.ts`, `src/app/`, `src/components/`)**: Hono REST + SSE backend paired with a Next.js 15 + React 19 interactive DAG studio.
-
-## Quickstart
+## Quick Start
 
 ```bash
 npm install --no-package-lock
@@ -18,20 +10,26 @@ npm run seed
 npm run dev
 ```
 
-In a second terminal, start the Next.js studio UI:
+Start the Next.js UI in a second terminal:
 
 ```bash
 npm run web
 ```
 
-## API Endpoints
+## HTTP Routes
 
 - `GET /api/health`
-- `GET /api/workflows`, `POST /api/workflows`, `GET /api/workflows/:id`
-- `POST /api/workflows/:id/runs`, `GET /api/runs`, `GET /api/runs/:runId`
-- `GET /api/approvals`, `POST /api/runs/:runId/approvals/:stepId`
+- `GET /api/workflows` / `POST /api/workflows` / `GET /api/workflows/:id`
+- `POST /api/workflows/:id/runs` / `GET /api/runs` / `GET /api/runs/:runId`
+- `GET /api/approvals` / `POST /api/runs/:runId/approvals/:stepId`
 - `POST /api/runs/:runId/replay`
-- `GET /api/runs/:runId/events` (Server-Sent Events)
+- `GET /api/runs/:runId/events`
+
+## Tests
+
+```bash
+npm test
+```
 
 ## License
 
