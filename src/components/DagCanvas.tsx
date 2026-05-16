@@ -71,7 +71,7 @@ export function DagCanvas({
               refY="4"
               orient="auto"
             >
-              <path d="M 0 1 L 7 4 L 0 7 z" fill="#4f6789" />
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#A1A1AA" />
             </marker>
             <marker
               id="fc-arrow-active"
@@ -81,7 +81,7 @@ export function DagCanvas({
               refY="4"
               orient="auto"
             >
-              <path d="M 0 1 L 7 4 L 0 7 z" fill="#38bdf8" />
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#059669" />
             </marker>
           </defs>
 
@@ -99,7 +99,7 @@ export function DagCanvas({
                 <path
                   d={edge.path}
                   fill="none"
-                  stroke={isActive ? '#38bdf8' : isSkipped ? '#273449' : '#4f6789'}
+                  stroke={isActive ? '#059669' : isSkipped ? '#D4D4D8' : '#A1A1AA'}
                   strokeWidth={isActive ? 2.2 : 1.6}
                   strokeDasharray={edge.when ? '5 4' : undefined}
                   markerEnd={
@@ -111,7 +111,7 @@ export function DagCanvas({
                     x={edge.labelX}
                     y={edge.labelY}
                     textAnchor="middle"
-                    fill="#93a4bd"
+                    fill="#52525B"
                     fontSize="11"
                     fontFamily="ui-monospace, monospace"
                   >

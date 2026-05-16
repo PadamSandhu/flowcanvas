@@ -16,7 +16,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <div className="studio-shell">
           <header className="studio-header">
             <Link href="/" className="brand">
-              <span className="brand-mark">FC</span>
               <span>flowcanvas</span>
             </Link>
             <nav className="studio-nav" aria-label="Studio navigation">

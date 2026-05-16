@@ -1,0 +1,25 @@
+direction: right
+
+dag: "DAG & Zod Gate"
+runner: Hono Runner
+
+sqlite: SQLite Checkpoint {
+  shape: cylinder
+}
+
+gate: "Approval Gate?" {
+  shape: diamond
+}
+
+sse: SSE Event Stream
+replay: Fixture Replayer
+studio: Next.js Studio
+
+dag -> runner: validated graph
+runner -> sqlite: save outputs
+sqlite -> gate: pause?
+gate -> runner: approved
+runner -> sse: live events
+runner -> replay: record HTTP
+sse -> studio
+replay -> studio

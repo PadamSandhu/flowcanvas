@@ -81,7 +81,7 @@ export default function HomePage() {
                     padding: '0.85rem',
                     borderRadius: '8px',
                     border: '1px solid var(--border)',
-                    background: '#0c121c'
+                    background: 'var(--bg)'
                   }}
                 >
                   <div
