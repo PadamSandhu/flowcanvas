@@ -48,7 +48,13 @@ export default function WorkflowDetailPage() {
   const handleLaunchRun = async () => {
     if (!workflow) return;
     setError(null);
-    const parsedInput = JSON.parse(inputJson) as Record<string, unknown>;
+    let parsedInput: Record<string, unknown>;
+    try {
+      parsedInput = JSON.parse(inputJson) as Record<string, unknown>;
+    } catch {
+      setError('Run input must be valid JSON');
+      return;
+    }
 
     setLaunching(true);
     try {
